@@ -372,7 +372,3 @@ type AirflowClusterList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []AirflowCluster `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&AirflowCluster{}, &AirflowClusterList{})
-}
