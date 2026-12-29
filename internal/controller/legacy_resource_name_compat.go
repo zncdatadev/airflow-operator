@@ -62,7 +62,7 @@ func validateLegacyRoleGroupResourceNames(
 				}
 
 				return fmt.Errorf(
-					"cannot migrate legacy %s %s/%s in place: operator-go v0.13 maps role %q group %q to the fixed resource name %q; continuing would create a second workload. Follow the operator-go v0.13 migration guide to rename or recreate this role group before upgrading",
+					"cannot migrate legacy %s %s/%s in place: operator-go v0.13 maps role %q group %q to the fixed resource name %q; continuing would create a second workload. Rename or recreate this role group before upgrading",
 					resourceKind(candidate),
 					key.Namespace,
 					key.Name,

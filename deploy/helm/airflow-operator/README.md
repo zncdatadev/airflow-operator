@@ -32,9 +32,7 @@ kubectl wait --for=condition=Established --timeout=60s \
 
 Only after these commands succeed should the controller/chart be upgraded.
 Do not add `--force-conflicts` without first understanding and resolving the
-reported field ownership. The full
-[operator-go v0.13 migration guide](../../../docs/operator-go-v0.13-migration.md)
-describes backup, verification, compatibility, and rollback requirements.
+reported field ownership.
 
 ## Usage
 

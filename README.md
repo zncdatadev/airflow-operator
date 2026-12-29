@@ -37,13 +37,10 @@ helm install airflow-operator oci://quay.io/kubedoopcharts/airflow-operator
 kubectl apply -f config/samples
 ```
 
-## Upgrading to the operator-go v0.13 Implementation
+## Upgrading the AirflowCluster CRD
 
 Helm 3 does not upgrade CRDs stored under a chart's `crds/` directory. Apply
 the new AirflowCluster CRD before upgrading the controller or Helm release.
-The [operator-go v0.13 migration guide](docs/operator-go-v0.13-migration.md)
-contains the executable preflight/apply commands, compatibility details, and
-in-place upgrade and rollback guidance.
 
 ## Kubedoop Data Platform Operators
 
