@@ -445,7 +445,7 @@ ServiceAccount, retaining any image pull secrets, workload identity, or IRSA
 configuration attached there. Fresh v0.13 clusters use the dedicated
 `airflowcluster-<cluster-name>` ServiceAccount instead.
 
-The fixed Gen 2 baseline also created each metrics Service with the named
+The Gen 2 controller also created each metrics Service with the named
 `targetPort: metrics` but did not declare that port on a workload container.
 Its EndpointSlice consequently has no resolved port, so the Service is not
 usable. Scheduler and Celery EndpointSlices retain one address. The webserver
@@ -455,10 +455,7 @@ sample can have zero or one address. During the v0.13 phase the same Service UID
 and ClusterIP are preserved, the Service is made stable, its HTTP 8080 client
 port is retained, the metrics target becomes numeric port 9102, and the native
 `metric` sidecar declares that port. A controller rollback restores the
-original unresolved target and webserver two-shape loop. Upgrade acceptance
-strictly fingerprints either known Gen 2
-webserver Service shape and canonicalizes only those oscillating mutable fields
-for rollback comparison; an unknown shape still fails.
+original unresolved target and webserver two-shape loop.
 
 To move an in-place upgraded workload to another identity later, set a
 non-empty `podOverrides.spec.serviceAccountName`; that explicit value takes
@@ -484,10 +481,8 @@ the original object.
 
 The Gen 2 webserver Service loop returns from reconciliation before the
 webserver PDB resource slot, so an enabled webserver PDB is not reliably
-created by the old controller. The fixed upgrade acceptance therefore enables
-and adopts the scheduler and Celery PDBs only, and explicitly proves that the
-disabled webserver PDB is absent in every phase. For a real cluster that already
-has, or plans to enable, a webserver PDB, record it separately: v0.13 can create
+created by the old controller. If your cluster has a webserver PDB or you plan
+to enable one, record it separately. v0.13 can create
 or adopt it, but a later Gen 2 rollback cannot be relied on to restore its old
 metadata. Delete or restore that object manually as part of the rollback plan.
 
@@ -525,7 +520,7 @@ new locations, the explicit `initContainers` patch wins. A disabled Vector
 entry is not claimed by this bridge and remains user-owned.
 
 Gen 2 intended to inject Vector whenever an aggregator ConfigMap name was
-present, but the fixed migration baseline assembled the StatefulSet before
+present, but the Gen 2 controller assembled the StatefulSet before
 adding that container, so the live workload contains only the regular
 `metric` sidecar. The v0.13 upgrade therefore adds Vector as a native sidecar;
 rollback removes it again. The v0.13 implementation also honors an explicit
@@ -533,11 +528,9 @@ higher-precedence `logging.enableVectorAgent: false` and disables the
 collector. It keeps the historical `vector.yaml` ConfigMap key as an empty
 file so an existing custom mount or probe does not lose the path.
 
-Upgrade acceptance does not infer Vector health from PodSpec placement. In the
-v0.13 phase it also requires exactly one live `vector` init-container status per
-role, `ready: true`, a running state, zero restarts, and a non-empty response
-from Vector's `127.0.0.1:9598/metrics` endpoint. It records the response size and
-SHA-256 digest for each workload.
+When Vector is enabled, verify that each role has one running, ready `vector`
+init container with zero restarts. Check that Vector returns metrics at
+`127.0.0.1:9598/metrics`.
 
 ### Known health-reporting limitation
 
@@ -555,7 +548,7 @@ upstream in [operator-go#645](https://github.com/zncdatadev/operator-go/issues/6
 Monitor the StatefulSet status and pod conditions directly during an in-place
 upgrade; do not rely only on the AirflowCluster `Degraded` condition.
 
-### Authentication is not covered by migration acceptance
+### Authentication checks
 
 The v0.13 refactor validates and renders exactly one LDAP or OIDC provider.
 LDAP-only configuration is no longer followed by an empty OIDC block, OIDC is
@@ -574,9 +567,7 @@ the framework. After upgrading the SecretClass to emit `user` and `password`,
 remove the manual volume and mount so the operator can own credential
 provisioning.
 
-The framework upgrade acceptance test still does not exercise a real LDAP or
-OIDC login. This release therefore rejects configurations it cannot safely
-represent instead of silently generating a broken webserver configuration:
+This release rejects the following configurations:
 
 - more than one authentication entry, including mixed LDAP and OIDC;
 - OIDC without `oidc.clientCredentialsSecret`;
@@ -586,57 +577,14 @@ represent instead of silently generating a broken webserver configuration:
 Audit authentication-enabled clusters for those conditions before upgrading.
 For supported cleartext providers, validate an actual login and role mapping
 in a staging cluster; renderer and volume tests are not end-to-end identity
-provider evidence. Do not use the generic upgrade acceptance result alone as
-evidence that production authentication works.
+provider evidence.
 
-## Migration Acceptance
+## Controller rollback
 
-The repository includes a destructive acceptance test for a dedicated, empty
-Kind cluster:
-
-```bash
-git status --short
-PRODUCT_VERSION=2.10.5 make framework-upgrade-e2e
-make cleanup-framework-upgrade-e2e
-```
-
-`framework-upgrade-e2e` deliberately refuses a dirty checkout. The current
-implementation, generated CRD/RBAC/chart artifacts, and upgrade scripts must be
-committed at one clean HEAD so the evidence can be tied to an exact revision.
-It also refuses an existing cluster name.
-
-The test runs the fixed pre-framework baseline, upgrades to the current
-controller, and rolls back while retaining the expanded CRD. It enables and
-checks the PDB for the scheduler and Celery roles, the two slots the fixed Gen 2
-controller actually reaches. For each PDB it requires an
-ownerless Gen 2 baseline, the same UID plus the AirflowCluster controller owner
-and v0.13 role-slot label after adoption, and the retained controller owner but
-restored Gen 2 labels and selector after rollback. Only after those assertions
-does normalized rollback parity ignore `ownerReferences` for those two PDBs;
-owner changes on every other resource remain strict. It also requires the
-disabled webserver PDB to remain absent. The test checks
-StatefulSet and Service identity, pod revisions, PostgreSQL PVC identity,
-Airflow and Redis state markers, the Web UI through the framework Service,
-metrics endpoints, the real Gen 2
-metric-only sidecar baseline, native sidecar placement and runtime health, and
-preservation of a legacy `metric` container override. The legacy object's
-`banzaicloud.com/last-applied` value is excluded only after all strict resource
-contracts are checked because it is Gen 2 apply-engine bookkeeping that embeds
-transient rollout content.
-
-At each controller hand-off the test first scales the outgoing manager to zero
-and waits for its Pod to disappear. Only then does it patch the rollout marker
-and credentials and start the incoming controller. This prevents the outgoing
-reconciler from consuming the next phase and makes the recorded StatefulSet
-generation attributable to the intended implementation. The test queries
-`airflow users list -o json` in every phase and records the exact expected
-administrator, so a healthy scheduler alone cannot hide a missed or duplicate
-user-creation transition. The rollback credentials must name a new user: the
-Gen 2 bootstrap unconditionally runs `airflow users create`, so reusing an
-existing username can crash the scheduler instead of proving rollback. Phase-
-specific health and topology checks complete before the resource snapshot is
-written.
-Evidence is written under `target/upgrade-evidence/`.
+Stop the outgoing manager and wait for its Pod to disappear before starting
+the previous controller. Use a new administrator username for rollback. Gen 2
+runs `airflow users create` unconditionally, so reusing an existing username
+can crash the scheduler. Verify users, PostgreSQL PVC identity and Redis state.
 
 Keep the expanded CRD during a controller rollback. The old controller ignores
 the additional status schema, while rolling back the CRD first can prune status
@@ -645,8 +593,7 @@ generic status, however: once the rollback patch advances `.metadata.generation`
 the old v0.13 `Available` view remains visible with an older
 `.status.observedGeneration`. After the legacy workloads are fully ready, save
 that stale status as evidence and clear `.status` through the status subresource.
-Do not treat a pre-cleanup Ready condition as current Gen 2 health. The bundled
-acceptance test performs and verifies this cleanup before final parity.
+Do not treat a pre-cleanup Ready condition as current Gen 2 health.
 
 ## Framework Follow-ups
 
